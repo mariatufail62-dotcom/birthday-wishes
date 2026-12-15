@@ -111,6 +111,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
 .row>div{min-width:0}
 .row{align-items:end}
 .bar button{white-space:nowrap;min-width:0}
+html.nb .bar{padding-bottom:68px}html.nb body{padding-bottom:180px}
 .pl,.song .nm{min-width:0}
 @media(max-width:400px){
   main{padding:12px 10px}
@@ -307,6 +308,8 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
 <div id="toast"></div>
 
 <script>
+/* Netlify's free plan shows a 'Powered by Netlify' badge in the bottom corner: lift the buttons above it */
+if(/netlify\.app$/.test(location.hostname))document.documentElement.classList.add('nb');
 /* ============ WHITE-LABEL: put your store name here ============ */
 const BRAND = "Made with 💖 by YourStoreName";
 const SHOP = {
