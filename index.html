@@ -227,6 +227,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
 
   <div class="card">
     <h2>📸 Photos (up to 6)</h2>
+    <p class="hint" id="photoNote"></p>
     <div class="photos" id="photos"></div>
     <p class="hint">Tap a box to add a photo. No photo = a cute emoji is shown instead.</p>
   </div>
@@ -254,6 +255,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
 
   <div class="card" id="payCard">
     <h2 id="payCardTitle">💳 Payment & unlock</h2>
+    <div class="forbox" id="freeNote" style="display:none"></div>
     <div id="payHome"></div>
     <div id="paidBox" style="display:none;text-align:center;font-size:14px">✅ Payment confirmed — order <b id="paidOrder"></b><br><span class="hint">Now use Download / Get link below.</span></div>
   </div>
@@ -261,7 +263,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
   <div class="card" id="linkBox">
     <h2>🔗 Your gift link</h2>
     <input id="linkOut" readonly onclick="this.select()">
-    <p class="hint">The link doesn't include photos (to keep it short). To send photos too, use the "Download" file.</p>
+    <p class="hint" id="linkNote">✨ Send this link on WhatsApp — it opens the full surprise.</p>
   </div>
 
   <footer><div id="brand"></div><button id="newGift">➕ Start a new surprise (new order)</button></footer>
@@ -278,6 +280,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
   <button class="sx" id="payClose">✕</button>
   <div id="payPanel">
   <div class="ptitle">🔓 Unlock your surprise</div>
+  <div class="forbox" id="pWhy" style="display:none"></div>
   <div class="price"><s id="oldPrice"></s><b id="priceTx"></b></div>
   <ul class="feat"><li>✅ 6 real photos</li><li>✅ Shareable link</li><li>✅ Download file</li><li>✅ Music & all themes</li></ul>
   <div class="forbox" id="pFor"></div>
@@ -297,6 +300,7 @@ footer{text-align:center;font-size:12px;color:var(--mute);margin-top:8px}
   <div class="bo wave" id="wBo" style="width:112px;margin:0 auto 4px"></div>
   <div class="ptitle" style="font-size:22px">Create your own surprise website</div>
   <p class="hint" style="font-size:14px;margin:6px 0 4px">Birthday & anniversary — sister, brother, bestie, husband, wife, GF, BF, mom, dad 💖</p>
+  <p class="hint" style="font-size:14px;margin:0 0 4px;font-weight:600;color:var(--pink)">🎁 Your first surprise link is FREE (without photos)!</p>
   <div class="how"><div><b>1</b>Fill in the details &amp; add your photos 📸</div><div><b>2</b>Preview your surprise 👀</div><div><b>3</b>Download it or share the link 🎉</div></div>
   <button class="btn1" id="wStart">✨ Start creating</button>
 </div></div>
@@ -519,7 +523,64 @@ function refresh(){FIELDS.forEach(id=>$('#'+id).value=S[id]);$('#lcount').textCo
   renderPhotos();renderReasons()}
 function applyPreset(){const d=presetData(S.occ,S.rel,S);d.captions.forEach(([e,t],i)=>{S.photos[i]=S.photos[i]||{img:''};S.photos[i].emoji=e;S.photos[i].caption=t});delete d.captions;
   Object.assign(S,d);refresh();save();toast(`${RELS[S.rel].emoji} ${RELS[S.rel].label} ${S.occ==='anniversary'?'anniversary':'birthday'} texts ready — edit anything ✏️`)}
+/* ============ SHORT LINKS: Firebase (Cloud Firestore) ============ */
+const FIREBASE = { apiKey: "AIzaSyCIsT5MAk6FSXfRk3qeK8i10qGnzrzRjzk", projectId: "surprises-by-mari" };
+const FS_URL = `https://firestore.googleapis.com/v1/projects/${FIREBASE.projectId}/databases/(default)/documents/surprises`;
+function slugName(n){const s=String(n||'').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'').slice(0,16).replace(/-+$/,'');return s.length>=2?s:'surprise'}
+function rnd(n){const a='abcdefghjkmnpqrstuvwxyz23456789';let s='';crypto.getRandomValues(new Uint8Array(n)).forEach(x=>s+=a[x%a.length]);return s}
+function shortUrl(id){
+  const h=location.hostname;
+  if(location.protocol==='file:'||/github\.io$/.test(h)){const base=location.href.split('#')[0].split('?')[0];return base+'?s='+id}
+  return location.origin+'/s/'+id;
+}
+function reshrink(dataUrl,max,q){return new Promise(res=>{const im=new Image();im.onload=()=>{const k=Math.min(1,max/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',q))};im.onerror=()=>res(dataUrl);im.src=dataUrl})}
+async function cloudJson(c){
+  // Firestore allows ~1 MB per surprise: shrink photos until it fits
+  for(const [max,q] of [[720,.78],[600,.7],[480,.62],[380,.55]]){
+    const cc=structuredClone(c);
+    for(const p of cc.photos){if(p.img)p.img=await reshrink(p.img,max,q)}
+    const j=JSON.stringify(cc); if(j.length<900000)return j;
+  }
+  return null;
+}
+async function saveCloud(c){
+  const json=await cloudJson(c); if(!json)throw new Error('too big');
+  const body={fields:{cfg:{mapValue:{fields:{json:{stringValue:json},v:{integerValue:'1'}}}},createdAt:{timestampValue:new Date().toISOString()}}};
+  for(let t=0;t<4;t++){
+    const id=slugName(c.name)+'-'+rnd(4);
+    const r=await fetch(`${FS_URL}?documentId=${encodeURIComponent(id)}&key=${FIREBASE.apiKey}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(r.ok)return id;
+    if(r.status!==409)throw new Error('save failed '+r.status);
+  }
+  throw new Error('no free id');
+}
+async function loadCloud(id){
+  const r=await fetch(`${FS_URL}/${encodeURIComponent(id)}?key=${FIREBASE.apiKey}`);
+  if(!r.ok)throw new Error('not found '+r.status);
+  const d=await r.json();return JSON.parse(d.fields.cfg.mapValue.fields.json.stringValue);
+}
+function shortId(){
+  const m=location.pathname.match(/\/s\/([a-z0-9-]{6,40})\/?$/)||location.search.match(/[?&]s=([a-z0-9-]{6,40})/)||location.hash.match(/^#s[=\/]([a-z0-9-]{6,40})$/);
+  return m?m[1]:null;
+}
 let UNLOCKED=false;
+/* ---------- free first surprise (one per browser) ---------- */
+const FREE_KEY='smFreeSurprise';
+function freeRec(){try{return JSON.parse(localStorage.getItem(FREE_KEY))}catch(e){return null}}
+function freeThis(){const r=freeRec();return !!(r&&r.order===S.order)}
+function freeAvailable(){return !freeRec()||freeThis()}
+function useFree(){if(!freeRec()){try{localStorage.setItem(FREE_KEY,JSON.stringify({order:S.order,name:S.name.trim(),from:(S.from||'').trim(),at:Date.now()}))}catch(e){}}}
+const hasPhotos=()=>S.photos.some(p=>p.img);
+let PAY_WHY='';
+function freeUI(){
+  const n=$('#freeNote'),ph=$('#photoNote');
+  if(UNLOCKED){n.style.display='none';ph.textContent='✅ Unlocked — add up to 6 photos.';return}
+  n.style.display='block';
+  n.innerHTML=freeAvailable()
+    ?'🎁 <b>Your first surprise link is FREE</b> (without photos) — just tap <b>🔗 Get link</b>.<br>Pay only if you want your own photos or the download file.'
+    :'✅ You have already used your free surprise.<br>Each new surprise is <b>'+SHOP.currency+' '+SHOP.price+'</b>.';
+  ph.textContent='📸 Adding your own photos makes this a premium surprise ('+SHOP.currency+' '+SHOP.price+'). '+(freeAvailable()?'Without photos, your first link is free 🎁':'');
+}
 function newOrder(){const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='SM-';crypto.getRandomValues(new Uint8Array(6)).forEach(x=>s+=a[x%a.length]);return s}
 async function verifyCode(order,code){try{const m=String(code||'').trim().match(/^SM1-([A-Za-z0-9_-]{80,90})$/);if(!m)return false;
   const key=await crypto.subtle.importKey('jwk',PUBKEY,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
@@ -527,20 +588,21 @@ async function verifyCode(order,code){try{const m=String(code||'').trim().match(
 function applyLock(){
   const b=$('#lockBadge');
   if(UNLOCKED){b.className='lockbadge ok';b.style.display='inline-block';b.textContent='✅ Unlocked · '+S.order}else{b.style.display='none'}
-  ['name','from'].forEach(id=>$('#'+id).readOnly=UNLOCKED);
-  $('#nameLock').style.display=UNLOCKED?'block':'none';$('#nameLock').textContent='🔒 Names are locked for this order (1 payment = 1 surprise). Other text, photos & theme can still be changed.';
+  const FREEL=!UNLOCKED&&freeThis(),NL=UNLOCKED||FREEL;
+  ['name','from'].forEach(id=>$('#'+id).readOnly=NL);
+  $('#nameLock').style.display=NL?'block':'none';$('#nameLock').textContent=UNLOCKED?'🔒 Names are locked for this order (1 payment = 1 surprise). Other text, photos & theme can still be changed.':'🔒 Names are locked for your free surprise. To make one for someone else, tap "Start a new surprise" below ('+SHOP.currency+' '+SHOP.price+').';
   $('#download').textContent='⬇️ Download';$('#link').textContent='🔗 Get link';
-  $('#newGift').style.display=UNLOCKED?'block':'none';
+  $('#newGift').style.display=NL?'block':'none';
   $('#payHome').style.display=UNLOCKED?'none':'block';$('#paidBox').style.display=UNLOCKED?'block':'none';$('#paidOrder').textContent=S.order;
   $('#payCard').style.display=UNLOCKED?'block':'none';
   $('#payCardTitle').textContent=UNLOCKED?'✅ Unlocked':`💳 Payment & unlock — ${SHOP.currency} ${SHOP.price}`;
   if(!UNLOCKED&&!$('#pay').classList.contains('on')){placePanel(false);fillPay()}
-  renderPhotos();
+  renderPhotos();freeUI();
 }
 const waLink=(num,msg)=>`https://wa.me/${num}?text=${encodeURIComponent(msg)}`;
 let payM='easypaisa';
 function placePanel(inSheet){(inSheet?$('#paySlot'):$('#payHome')).appendChild($('#payPanel'))}
-function closePay(){$('#pay').classList.remove('on');if(!UNLOCKED)placePanel(false)}
+function closePay(){$('#pay').classList.remove('on');$('#pWhy').style.display='none';if(!UNLOCKED)placePanel(false)}
 function fillPay(){
   $('#priceTx').textContent=`${SHOP.currency} ${SHOP.price}`;$('#oldPrice').textContent=SHOP.oldPrice?`${SHOP.currency} ${SHOP.oldPrice}`:'';
   $('#pOrder').textContent=S.order;
@@ -549,7 +611,12 @@ function fillPay(){
   $('#dfy').href=waLink(SHOP.whatsapp,`Hello! I'd like a done-for-you surprise website (${SHOP.currency} ${SHOP.doneForYouPrice}).\nFor: ${S.name} (${RELS[S.rel].label} ${S.occ})`);
   renderPay();
 }
-function openPay(){fillPay();placePanel(true);$('#pay').classList.add('on')}
+function openPay(why){PAY_WHY=why||'';const w=$('#pWhy');
+  const msg=PAY_WHY==='photos'?'📸 Surprises with your own photos are premium. Pay below — or remove the photos to get your free link 🎁'
+    :PAY_WHY==='again'?'🎁 You have already used your free surprise. Each new surprise is '+SHOP.currency+' '+SHOP.price+'.'
+    :PAY_WHY==='download'?'⬇️ The download file (with photos) is a premium feature.':'';
+  w.textContent=msg;w.style.display=msg?'block':'none';
+  fillPay();placePanel(true);$('#pay').classList.add('on')}
 function renderPay(){
   document.querySelectorAll('#payTabs button').forEach(b=>b.classList.toggle('sel',b.dataset.m===payM));
   const body=$('#payBody'),amt=`${SHOP.currency} ${SHOP.price}`;
@@ -601,7 +668,7 @@ function initEditor(){
   $('#tid').oninput=updWa;
   $('#waProof').onclick=e=>{if(!$('#tid').value.trim()){e.preventDefault();toast('Please enter your Transaction ID (TID) first');$('#tid').focus()}};
   $('#unlockBtn').onclick=async()=>{const c=$('#code').value.trim();if(!c)return toast('Please paste your unlock code');
-    if(await verifyCode(S.order,c)){S.unlockCode=c;UNLOCKED=true;save();$('#pay').classList.remove('on');applyLock();toast('🎉 Unlocked! Now add your photos and get your link/download')}
+    if(await verifyCode(S.order,c)){S.unlockCode=c;UNLOCKED=true;save();$('#pay').classList.remove('on');applyLock();freeUI();toast('🎉 Unlocked! Now add your photos and get your link/download')}
     else toast('❌ Wrong code, or it belongs to a different order')};
   let sure=false;$('#newGift').onclick=()=>{if(!sure){sure=true;$('#newGift').textContent='Sure? Names & photos will be reset — tap again';setTimeout(()=>{sure=false;$('#newGift').textContent='➕ Start a new surprise (new order)'},4000);return}
     sure=false;S.order=newOrder();S.unlockCode='';S.photos.forEach(p=>p.img='');UNLOCKED=false;save();applyLock();$('#newGift').textContent='➕ Start a new surprise (new order)';window.scrollTo({top:0,behavior:'smooth'});toast('New order: '+S.order)};
@@ -615,8 +682,8 @@ function renderPhotos(){
     d.innerHTML=`<div class="pic ${p.img?'has':''}" style="${p.img?`background-image:url(${p.img})`:''}">${p.img?'':p.emoji}<span class="x">✕</span>${p.img?'':'<span class="add">+ photo</span>'}</div><input placeholder="caption" maxlength="28">`;
     const inp=d.querySelector('input'); inp.value=p.caption; inp.oninput=()=>{p.caption=inp.value;save()};
     const pic=d.querySelector('.pic');
-    pic.onclick=e=>{ if(e.target.classList.contains('x')){p.img='';renderPhotos();save();return}
-      const f=document.createElement('input');f.type='file';f.accept='image/*';f.onchange=async()=>{if(!f.files[0])return;toast('Adding photo…');p.img=await shrink(f.files[0]);renderPhotos();save();toast('Photo added ✅')};f.click() };
+    pic.onclick=e=>{ if(e.target.classList.contains('x')){p.img='';renderPhotos();save();freeUI();return}
+      const f=document.createElement('input');f.type='file';f.accept='image/*';f.onchange=async()=>{if(!f.files[0])return;toast('Adding photo…');const first=!hasPhotos();p.img=await shrink(f.files[0]);renderPhotos();save();toast(!UNLOCKED&&first?'📸 Photo added — photos make it a premium surprise ('+SHOP.currency+' '+SHOP.price+')':'Photo added ✅')};f.click() };
     box.appendChild(d);
   });
 }
@@ -634,7 +701,7 @@ function cfg(){
   const c=structuredClone(S);
   c.reasons=c.reasons.filter(r=>r.text.trim()); if(!c.reasons.length)c.reasons=[{emoji:'💖',text:'You are simply the best'}];
   c.name=c.name.trim()||'You'; c.candles=+c.candles||5;
-  ['order','unlockCode','occ','rel'].forEach(k=>delete c[k]);
+  ['order','unlockCode','occ','rel','cloudId','cloudSig'].forEach(k=>delete c[k]);
   return c;
 }
 function valid(){
@@ -647,7 +714,7 @@ $('#preview').onclick=()=>{if(!valid())return;stopPreview();$('#frame').srcdoc=b
 $('#pvClose').onclick=()=>{$('#pv').classList.remove('on');$('#frame').srcdoc=''};
 $('#download').onclick=()=>{
   if(!valid())return;
-  if(!UNLOCKED)return openPay();
+  if(!UNLOCKED)return openPay('download');
   try{const blob=new Blob([buildGift(cfg())],{type:'text/html'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);
     a.download=`Happy-Birthday-${(S.name||'gift').replace(/[^\w]+/g,'-')}.html`;document.body.appendChild(a);a.click();a.remove();
     toast('Downloaded ✅ — send this file on WhatsApp or upload it to Netlify Drop')}
@@ -655,16 +722,39 @@ $('#download').onclick=()=>{
 };
 $('#link').onclick=async()=>{
   if(!valid())return;
-  if(!UNLOCKED)return openPay();
-  const c=cfg(); c.photos=c.photos.map(p=>({...p,img:''}));
-  const url=location.href.split('#')[0]+'#g'+await pack(c);
+  if(!UNLOCKED){
+    if(hasPhotos())return openPay('photos');
+    if(!freeAvailable())return openPay('again');
+    useFree();applyLock();
+  }
+  const c=cfg(); const sig=JSON.stringify(c);
+  const lb=$('#link'),lbTx=lb.textContent; lb.disabled=true; lb.textContent='⏳ Making your link…';
+  let url;
+  try{
+    if(S.cloudId&&S.cloudSig===sig){url=shortUrl(S.cloudId)}
+    else{const id=await saveCloud(c);S.cloudId=id;S.cloudSig=sig;save();url=shortUrl(id)}
+    $('#linkNote').textContent=c.photos.some(p=>p.img)?'✨ Your photos are included in this link. Send it on WhatsApp!':'✨ Send this link on WhatsApp — it opens the full surprise.';
+  }catch(e){
+    console.warn(e);
+    c.photos=c.photos.map(p=>({...p,img:''}));
+    url=location.href.split('#')[0].split('?')[0]+'#g'+await pack(c);
+    $('#linkNote').textContent='⚠️ Short link is not available right now, so this is a long link (without photos). Check your internet and tap Get link again for a short link.';
+  }finally{lb.disabled=false;lb.textContent=lbTx}
   $('#linkOut').value=url; $('#linkBox').classList.add('on'); $('#linkBox').scrollIntoView({behavior:'smooth'});
   try{await navigator.clipboard.writeText(url);toast('Link copied! 🔗 Paste it on WhatsApp')}catch(e){toast('The link is below — please copy it')}
 };
 /* ---------- open as gift if link has data ---------- */
 function badLink(){const pv=$('#pv');pv.innerHTML='<div style="height:100%;display:flex;align-items:center;justify-content:center;text-align:center;padding:28px;color:#fff;font-family:Poppins,sans-serif;background:linear-gradient(160deg,#2a0d33,#5a1748)"><div><div style="font-size:54px">💌</div><h2 style="margin:10px 0 6px;font-size:20px">This surprise link didn\'t open</h2><p style="opacity:.8;font-size:14px;line-height:1.6">Please open it in Chrome (or update your browser), or ask the sender to share the link again.</p></div></div>';pv.classList.add('on')}
 (async()=>{
-  const m=location.hash.match(/^#g=?(.+)$/);
+  const sid=shortId();
+  const m=sid?null:location.hash.match(/^#g=?(.+)$/);
+  if(sid){
+    document.querySelectorAll('header,main,.bar,#pay,#welcome').forEach(e=>e.remove());
+    document.body.style.overflow='hidden';
+    try{const cfg=await loadCloud(sid);document.title='A Little Surprise For You 🎁';$('#pvClose').remove();$('#frame').srcdoc=buildGift(cfg);$('#pv').classList.add('on')}
+    catch(e){console.warn(e);badLink()}
+    return;
+  }
   if(m){
     document.querySelectorAll('header,main,.bar,#pay,#welcome').forEach(e=>e.remove());
     document.body.style.overflow='hidden';
